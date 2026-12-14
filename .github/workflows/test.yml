@@ -1,0 +1,46 @@
+name: test
+
+on:
+  push:
+  pull_request:
+  schedule:
+    # Weekly, because the check reads CISA's live feed: this is the warning if
+    # the feed's shape or its URL changes.
+    - cron: '17 6 * * 1'
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.8', '3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python3 test_check.py
+
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: A CVE known to be long past its deadline fails the build
+        run: |
+          set +e
+          python3 check.py --cves CVE-2021-44228 --on-error fail
+          code=$?
+          set -e
+          test "$code" = "1" || { echo "expected exit 1, got $code"; exit 1; }
+      - name: A CVE that is not in the catalogue passes
+        run: python3 check.py --cves CVE-1999-0001 --on-error fail
+
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The action itself, reporting only
+        uses: ./
+        with:
+          cves: 'CVE-2021-44228'
+          warn-only: 'true'

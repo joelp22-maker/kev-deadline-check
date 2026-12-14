@@ -1,0 +1,86 @@
+name: 'KEV deadline check'
+# One line, under 125 characters: the Marketplace listing prints this under the
+# name and the release page warns on anything longer.
+description: "Fail the build when a dependency's CVE is past the federal remediation deadline CISA set for it."
+author: 'referencesource.org'
+
+branding:
+  icon: 'alert-triangle'
+  color: 'red'
+
+inputs:
+  report:
+    description: >-
+      Comma or newline separated files or globs holding a vulnerability
+      scanner's output. Any format: CVE ids are read out of the text, so
+      osv-scanner, Trivy, Grype, pip-audit, SARIF, CycloneDX and a plain list
+      all work. Leave empty and set `cves` instead to check an exact list.
+    required: false
+    default: ''
+  cves:
+    description: >-
+      Comma separated CVE ids to check instead of, or as well as, a report.
+    required: false
+    default: ''
+  days:
+    description: >-
+      Also fail when a federal deadline falls within this many days. 0, the
+      default, fails only on a deadline already reached — which is the
+      question this check exists to answer and the one no other KEV check
+      asks.
+    required: false
+    default: '0'
+  data-url:
+    description: >-
+      Where the catalogue is read from. The default is CISA's own feed, so the
+      check is never working from a snapshot somebody forgot to refresh. Point
+      this at a .csv to read our own deadlines.csv or CISA's CSV mirror.
+    required: false
+    default: 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json'
+  on-error:
+    description: >-
+      What to do when the catalogue cannot be read or a named report file is
+      missing: "warn" (default) or "fail". The default is warn on purpose — a
+      flaky network is not an overdue deadline, and a check that fails builds
+      for unrelated reasons gets deleted, which costs more than it saves.
+    required: false
+    default: 'warn'
+  warn-only:
+    description: >-
+      "true" reports everything and always exits 0. Use it for the first week,
+      to see what the check would have stopped.
+    required: false
+    default: 'false'
+
+outputs:
+  kev-matches:
+    description: 'How many of the CVEs read are in the catalogue.'
+    value: ${{ steps.kev.outputs.kev-matches }}
+  overdue:
+    description: 'How many of those are past their federal deadline.'
+    value: ${{ steps.kev.outputs.overdue }}
+  overdue-cves:
+    description: 'Comma separated, the overdue ones.'
+    value: ${{ steps.kev.outputs.overdue-cves }}
+  soonest-due:
+    description: 'The earliest federal due date among the CVEs read.'
+    value: ${{ steps.kev.outputs.soonest-due }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Check this build's CVEs against their federal remediation deadlines
+      id: kev
+      shell: bash
+      run: >-
+        python3 "${{ github.action_path }}/check.py"
+        --report "${{ inputs.report }}"
+        --cves "${{ inputs.cves }}"
+        --days "${{ inputs.days }}"
+        --data-url "${{ inputs.data-url }}"
+        --on-error "${{ inputs.on-error }}"
+        --format text
+        ${{ inputs.warn-only == 'true' && '--warn-only' || '' }}
+      # The step outputs and the markdown table in the job summary are written
+      # by check.py itself, before it decides the exit code, so both are there
+      # on a failing run as well as a passing one.

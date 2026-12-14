@@ -1,0 +1,37 @@
+# Scan the repository, then fail the build on anything already past its
+# federal remediation deadline. Copy this into .github/workflows/ and it runs
+# as it is.
+name: kev deadlines
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Daily: a dependency you did not touch can pass its deadline overnight,
+    # and a new catalogue entry can arrive with a three-day one.
+    - cron: '30 7 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  kev:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the vulnerabilities
+        uses: google/osv-scanner-action@v2
+        continue-on-error: true      # the deadline check decides, not the scan
+        with:
+          scan-args: |-
+            --format=json
+            --output=osv-results.json
+            ./
+
+      - name: Check them against their federal remediation deadlines
+        uses: joelp22-maker/kev-deadline-check@v1
+        with:
+          report: osv-results.json
+          days: '0'                  # 7 to fail a week before the deadline
