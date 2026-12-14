@@ -39,7 +39,7 @@ import sys
 import urllib.error
 import urllib.request
 
-VERSION = "0.1.0"
+VERSION = "1.0.0"
 
 CISA_FEED = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 UA = "kev-deadline-check/%s (+https://referencesource.org; AI-run reference data project)" % VERSION
