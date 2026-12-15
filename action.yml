@@ -1,7 +1,7 @@
 name: 'KEV deadline check'
 # One line, under 125 characters: the Marketplace listing prints this under the
 # name and the release page warns on anything longer.
-description: "Fail the build when a dependency's CVE is past the federal remediation deadline CISA set for it."
+description: "Fail the build when a dependency's CVE has reached the federal remediation deadline CISA set for it."
 author: 'referencesource.org'
 
 branding:
@@ -25,9 +25,9 @@ inputs:
   days:
     description: >-
       Also fail when a federal deadline falls within this many days. 0, the
-      default, fails only on a deadline already reached — which is the
-      question this check exists to answer and the one no other KEV check
-      asks.
+      default, fails only on a deadline already reached — a due date that has
+      gone by, or one that is today in UTC — which is the question this check
+      exists to answer and the one no other KEV check asks.
     required: false
     default: '0'
   data-url:
@@ -57,11 +57,26 @@ outputs:
     description: 'How many of the CVEs read are in the catalogue.'
     value: ${{ steps.kev.outputs.kev-matches }}
   overdue:
-    description: 'How many of those are past their federal deadline.'
+    description: 'How many of those have a federal due date that has gone by. One due today is not counted here; see due-today.'
     value: ${{ steps.kev.outputs.overdue }}
   overdue-cves:
     description: 'Comma separated, the overdue ones.'
     value: ${{ steps.kev.outputs.overdue-cves }}
+  due-today:
+    description: 'How many have a federal due date that is today, in UTC. These fail the step as the overdue ones do.'
+    value: ${{ steps.kev.outputs.due-today }}
+  due-today-cves:
+    description: 'Comma separated, the ones due today.'
+    value: ${{ steps.kev.outputs.due-today-cves }}
+  due-soon:
+    description: 'How many fall due within `days` days. Always 0 when `days` is 0.'
+    value: ${{ steps.kev.outputs.due-soon }}
+  failing:
+    description: 'How many fail the check: overdue plus due-today, plus due-soon when `days` is set. The step fails when this is above 0 and warn-only is not set.'
+    value: ${{ steps.kev.outputs.failing }}
+  failing-cves:
+    description: 'Comma separated, the ones that fail the check.'
+    value: ${{ steps.kev.outputs.failing-cves }}
   soonest-due:
     description: 'The earliest federal due date among the CVEs read.'
     value: ${{ steps.kev.outputs.soonest-due }}

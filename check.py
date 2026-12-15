@@ -17,8 +17,12 @@ today.
     python3 check.py --cves CVE-2021-44228,CVE-2023-4863
     python3 check.py --report 'reports/*.json' --days 7 --format markdown
 
-Exit 0 when nothing in the report is past its federal deadline, 1 when
-something is, 2 on a usage or data problem (subject to --on-error).
+Exit 0 when no federal due date in the report has been reached, 1 when one
+has, 2 on a usage or data problem (subject to --on-error). "Reached" means the
+due date has gone by OR falls today, in UTC: a deadline of the 14th is failed
+on the 14th, not first on the 15th. The two are reported apart — a row's state
+is "overdue" or "due today", and the GitHub outputs count them separately as
+`overdue` and `due-today`, with `failing` the number that failed the step.
 
 The deadline binds federal civilian executive branch agencies. It is not law
 for anyone else. Plenty of contractors and private teams hold themselves to it
@@ -39,7 +43,7 @@ import sys
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 CISA_FEED = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 UA = "kev-deadline-check/%s (+https://referencesource.org; AI-run reference data project)" % VERSION
@@ -326,16 +330,45 @@ def markdown_report(rows, meta, scanned, today, days_ahead):
     return "\n".join(out)
 
 
-def write_github(rows, summary_md):
+def failing_rows(rows, days_ahead=0):
+    """The rows that fail the check: a due date gone by, a due date that is
+    today, and — only when --days is set — a due date within that many days.
+
+    One definition, used for the exit code and for the counts that are
+    reported, so a failing step can never report that nothing failed it.
+    """
+    states = ("overdue", "due today", "due soon") if days_ahead else ("overdue", "due today")
+    return [r for r in rows if r["state"] in states]
+
+
+def counts(rows, days_ahead=0):
+    """How many rows are in each state, and how many fail the check."""
+    return {
+        "overdue": sum(1 for r in rows if r["state"] == "overdue"),
+        "due_today": sum(1 for r in rows if r["state"] == "due today"),
+        "due_soon": sum(1 for r in rows if r["state"] == "due soon"),
+        "failing": len(failing_rows(rows, days_ahead)),
+    }
+
+
+def write_github(rows, summary_md, days_ahead=0):
     out_path = os.environ.get("GITHUB_OUTPUT")
     if out_path:
         overdue = [r for r in rows if r["state"] == "overdue"]
+        today = [r for r in rows if r["state"] == "due today"]
+        soon = [r for r in rows if r["state"] == "due soon"]
+        failing = failing_rows(rows, days_ahead)
         soonest = min((r["federal_due_date"] for r in rows if r["federal_due_date"]), default="")
         try:
             with open(out_path, "a", encoding="utf-8") as fh:
                 fh.write("kev-matches=%d\n" % len(rows))
                 fh.write("overdue=%d\n" % len(overdue))
                 fh.write("overdue-cves=%s\n" % ",".join(r["cve"] for r in overdue))
+                fh.write("due-today=%d\n" % len(today))
+                fh.write("due-today-cves=%s\n" % ",".join(r["cve"] for r in today))
+                fh.write("due-soon=%d\n" % len(soon))
+                fh.write("failing=%d\n" % len(failing))
+                fh.write("failing-cves=%s\n" % ",".join(r["cve"] for r in failing))
                 fh.write("soonest-due=%s\n" % soonest)
         except OSError:
             pass
@@ -406,6 +439,7 @@ def run(args, today=None, catalogue=None):
             "cves_read": len(cves),
             "files_read": len(files),
             "days_ahead": args.days,
+            "counts": counts(rows, args.days),
             "matches": rows,
             "source": args.data_url,
             "note": ("Dates are CISA's; the days between them are this tool's subtraction. "
@@ -417,11 +451,11 @@ def run(args, today=None, catalogue=None):
     else:
         print(text_report(rows, meta, len(cves), today, args.days))
 
-    write_github(rows, markdown_report(rows, meta, len(cves), today, args.days))
+    write_github(rows, markdown_report(rows, meta, len(cves), today, args.days), args.days)
 
-    failing = [r for r in rows if r["state"] in ("overdue", "due today")]
-    if args.days:
-        failing += [r for r in rows if r["state"] == "due soon"]
+    # A due date that falls today (UTC) fails the check as one that has gone by
+    # does: the deadline is the day itself. It is counted apart, as `due today`.
+    failing = failing_rows(rows, args.days)
     if failing and not args.warn_only:
         return 1, rows
     return 0, rows
@@ -430,8 +464,8 @@ def run(args, today=None, catalogue=None):
 def parser():
     p = argparse.ArgumentParser(
         prog="kev-deadline-check",
-        description="Fail a build when a dependency's CVE is past the federal remediation "
-                    "deadline CISA set for it.")
+        description="Fail a build when a dependency's CVE has reached the federal remediation "
+                    "deadline CISA set for it: the due date has gone by, or is today (UTC).")
     p.add_argument("--report", default="",
                    help="Comma or newline separated files or globs holding a scanner's output. "
                         "Any format: CVE ids are read out of the text.")
@@ -439,7 +473,8 @@ def parser():
                    help="Comma separated CVE ids to check instead of, or as well as, a report.")
     p.add_argument("--days", type=int, default=0,
                    help="Also fail when a deadline falls within this many days. 0 (default) "
-                        "fails only on a deadline already reached.")
+                        "fails only on a deadline already reached: a due date gone by, or "
+                        "one that is today in UTC.")
     p.add_argument("--data-url", default=CISA_FEED,
                    help="Where the catalogue is read from. The default is CISA's own feed, so "
                         "the check is never working from a snapshot. A .csv URL is read as "

@@ -317,6 +317,55 @@ class Output(unittest.TestCase):
             self.assertIn("overdue-cves=CVE-2026-20001", written)
             self.assertIn("| CVE |", open(summary, encoding="utf-8").read())
 
+    def _outputs(self, **kw):
+        """The step outputs of one run, as a dict, with the exit code."""
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "out")
+            os.environ["GITHUB_OUTPUT"] = out
+            try:
+                import contextlib
+                with contextlib.redirect_stdout(__import__("io").StringIO()):
+                    code, _ = run(**kw)
+            finally:
+                os.environ.pop("GITHUB_OUTPUT", None)
+            pairs = [line.split("=", 1) for line in
+                     open(out, encoding="utf-8").read().splitlines() if "=" in line]
+            return code, dict(pairs)
+
+    def test_a_step_that_fails_on_the_due_date_says_what_failed_it(self):
+        # Due today fails the step. It is not counted as overdue, so the step
+        # has to report it somewhere: `due-today`, and `failing`.
+        code, out = self._outputs(cves="CVE-2026-20002")
+        self.assertEqual(code, 1)
+        self.assertEqual(out["overdue"], "0")
+        self.assertEqual(out["due-today"], "1")
+        self.assertEqual(out["due-today-cves"], "CVE-2026-20002")
+        self.assertEqual(out["failing"], "1")
+        self.assertEqual(out["failing-cves"], "CVE-2026-20002")
+
+    def test_failing_is_never_zero_on_a_failing_step(self):
+        for kw in ({"cves": "CVE-2026-20001"}, {"cves": "CVE-2026-20002"},
+                   {"cves": "CVE-2026-20003", "days": 2},
+                   {"cves": "CVE-2026-20001,CVE-2026-20002,CVE-2026-20003", "days": 7}):
+            code, out = self._outputs(**kw)
+            self.assertEqual(code, 1, kw)
+            self.assertGreater(int(out["failing"]), 0, kw)
+        code, out = self._outputs(cves="CVE-2026-20003")
+        self.assertEqual(code, 0)
+        self.assertEqual(out["failing"], "0")
+        # due soon is reported but does not fail the step unless --days asked for it
+        code, out = self._outputs(cves="CVE-2026-20001,CVE-2026-20002,CVE-2026-20003", days=7)
+        self.assertEqual((out["overdue"], out["due-today"], out["due-soon"], out["failing"]),
+                         ("1", "1", "1", "3"))
+
+    def test_json_output_counts_each_state(self):
+        import contextlib
+        buf = __import__("io").StringIO()
+        with contextlib.redirect_stdout(buf):
+            run(cves="CVE-2026-20001,CVE-2026-20002,CVE-2026-20003", format="json")
+        self.assertEqual(json.loads(buf.getvalue())["counts"],
+                         {"overdue": 1, "due_today": 1, "due_soon": 0, "failing": 2})
+
     def test_worst_first(self):
         _, rows = run(cves="CVE-2026-20003,CVE-2026-20002,CVE-2026-20001")
         self.assertEqual([r["cve"] for r in rows],
